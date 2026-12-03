@@ -2,11 +2,13 @@
 
 Two kinds of finalized answers from Helius mainnet break rules that Agave's RPC code guarantees. Triton and Alchemy, on the same Agave versions, never break them. A third answer refuses a valid `getProgramAccounts` with the JSON-RPC code for an invalid request.
 
-| Issue                                                                                    | Methods                                                       | Helius answers affected                              | Triton  | `apiVersion` of the Helius answers |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------- | ------- | ---------------------------------- |
-| [1. Account data newer than `context.slot`](#1-account-data-newer-than-contextslot)      | `getMultipleAccounts`; `getAccountInfo`; `getProgramAccounts` | 2.0% to 4.7%                                         | 0%      | 4.3.0-alpha.2                      |
-| [2. A closed account in `getProgramAccounts`](#2-a-closed-account-in-getprogramaccounts) | `getProgramAccounts`                                          | 9 of 55 address-only calls; 3 of 22 whole-data calls | 0 of 43 | 3.1.9                              |
-| [3. A rate limit sent as an invalid request](#3-a-rate-limit-sent-as-an-invalid-request) | `getProgramAccounts`                                          | 4 calls on 2026-10-29, 2 on 10-30; 0 of 130 re-run   | 0       | not recorded                       |
+| Issue                                                                                    | Methods                                                       | Helius answers affected                              | Triton  | `apiVersion` of the Helius answers | On 2026-12-03                    |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------- | ------- | ---------------------------------- | -------------------------------- |
+| [1. Account data newer than `context.slot`](#1-account-data-newer-than-contextslot)      | `getMultipleAccounts`; `getAccountInfo`; `getProgramAccounts` | 2.0% to 4.7%                                         | 0%      | 4.3.0-alpha.2                      | still happens, at the 49th read  |
+| [2. A closed account in `getProgramAccounts`](#2-a-closed-account-in-getprogramaccounts) | `getProgramAccounts`                                          | 9 of 55 address-only calls; 3 of 22 whole-data calls | 0 of 43 | 3.1.9                              | still happens, at the first call |
+| [3. A rate limit sent as an invalid request](#3-a-rate-limit-sent-as-an-invalid-request) | `getProgramAccounts`                                          | 4 calls on 2026-10-29, 2 on 10-30; 0 of 130 re-run   | 0       | not recorded                       | not checked                      |
+
+The 2026-12-03 check ran the `clock` and `gpa` modes at 09:15Z, each stopping at its first wrong answer. The answers kept the same `apiVersion` values, while `getVersion` now reports 4.4.2.
 
 This repo holds a program that reproduces them, the results, and the requests to trace.
 
@@ -65,6 +67,7 @@ read 26 getMultipleAccounts: context.slot 462666643, Clock slot 462666644 (+1), 
 
 | Run               | Endpoint                | `apiVersion` of the answers | Answers with Clock slot ≠ `context.slot`                                            |
 | ----------------- | ----------------------- | --------------------------- | ----------------------------------------------------------------------------------- |
+| 2026-12-03 09:15Z | Helius mainnet          | 4.3.0-alpha.2               | the 49th read, +1, `getMultipleAccounts`; the run stops at the first                |
 | 2026-10-28 23:46Z | Helius mainnet          | 4.3.0-alpha.2               | 14 of 300 (4.7%), all +1: `getMultipleAccounts` 6 of 150; `getAccountInfo` 8 of 150 |
 | 2026-10-28 23:46Z | Triton mainnet          | 4.3.2                       | 0 of 300                                                                            |
 | 2026-10-27        | Helius mainnet          | not recorded                | 6 of 300 (2.0%), +1; earlier run 11 of 300 (3.7%), +1                               |
@@ -122,6 +125,12 @@ so the row held a write made after the slot the answer names.
 These 10 rows came in 6 answers of the 53 loads of the reserves and of the obligations each, between 2026-10-30 00:22Z and 04:50Z. Each row and each read again were saved, and can be shared.
 
 ### Requests to trace
+
+The answer of 2026-12-03 with the Clock one slot ahead:
+
+| Method              | `context.slot` | Clock slot | `zid`          | `cf-ray`               |
+| ------------------- | -------------- | ---------- | -------------- | ---------------------- |
+| getMultipleAccounts | 476917160      | 476917161  | `BElVfnoK5w8s` | `a64177ea3c6918d3-FRA` |
 
 The 14 answers of 2026-10-28 with the Clock one slot ahead:
 
@@ -227,7 +236,7 @@ Some `getProgramAccounts` answers hold an obligation that was closed 23 days ear
 
 - **Closed** by transaction [`5DLVGcdN…bawSVw6ea`](https://explorer.solana.com/tx/5DLVGcdNXoiY6a1KyzehWFUN71NV8DxLhasYegE1dUU7Fy6uW1AXc1kQjJwRLiAkNZ9W28menX4DQTxbawSVw6ea) at slot 453889261 (2026-10-06 11:33:07 UTC). Its collateral withdrawal instruction logged `Closing account`, and the account's lamports went from 24,165,120 to 0.
 - **Untouched since:** `getSignaturesForAddress` on both Helius and Triton lists no later transaction.
-- **Gone now:** `getMultipleAccounts` returns `null` for it on Helius (`apiVersion` 4.3.0-alpha.2) and on Triton.
+- **Gone now:** `getMultipleAccounts` returns `null` for it on Helius (`apiVersion` 4.3.0-alpha.2) and on Triton. On 2026-12-03 Helius' `getAccountInfo` and `getMultipleAccounts` returned `null` at slot 476917101, 13 slots after the `getProgramAccounts` answer that held it.
 
 ### What we see
 
@@ -263,10 +272,11 @@ Some Helius answers hold the closed obligation, as it was before the close:
 
 Apart from it, the answer is current: in each of the 3 answers of the 30-second run that held it, the closed obligation was the only address that Triton's answer of a few hundred slots earlier lacked, and the answer's count was one more than that of the Helius answers without it. So the answer comes from an up-to-date index that kept this one closed account, not from a node behind the chain.
 
-All runs were on 2026-10-28 between 23:07Z and 23:51Z:
+The first runs were on 2026-10-28 between 23:07Z and 23:51Z; the last one on 2026-12-03:
 
 | Run                                                       | Encoding                                  | Helius answers holding it | Triton answers holding it |
 | --------------------------------------------------------- | ----------------------------------------- | ------------------------- | ------------------------- |
+| 2026-12-03 09:15Z, `gpa` mode, stops at the first         | base64, `dataSlice` 0                     | 1 of 1                    | not run                   |
 | `gpa` mode, 20 calls 15 s apart                           | base64, `dataSlice` 0                     | 3 of 20                   | 0 of 20                   |
 | 6 calls 10 s apart                                        | base64, `dataSlice` 0                     | 3 of 6                    | not run                   |
 | one call every 30 s                                       | base64, `dataSlice` 0                     | 3 of 29                   | 0 of 10                   |
@@ -274,12 +284,13 @@ All runs were on 2026-10-28 between 23:07Z and 23:51Z:
 | a client's start, full load                               | base64+zstd, whole data, `minContextSlot` | 3 of 3                    | 0 of 3                    |
 | the same client's reloads, every 15 min then every minute | base64+zstd, whole data, `minContextSlot` | 0 of 10                   | 0 of 10                   |
 
-Every Helius `getProgramAccounts` answer of all obligations reported `apiVersion` 3.1.9, with or without the closed obligation (34 of 34 recorded), while one of the 239 lending markets reports 4.3.0-alpha.2; Triton's reported 4.3.0-beta.2.
+Every Helius `getProgramAccounts` answer of all obligations reported `apiVersion` 3.1.9, with or without the closed obligation (35 of 35 recorded, 1 of them on 2026-12-03), while one of the 239 lending markets reports 4.3.0-alpha.2; Triton's reported 4.3.0-beta.2.
 
 ### Requests to trace
 
 | `context.slot` | `apiVersion` | `zid`          | `cf-ray`               |
 | -------------- | ------------ | -------------- | ---------------------- |
+| 476917088      | 3.1.9        | `gRUxYjX1P22L` | `a64177880c331d10-FRA` |
 | 462663879      | 3.1.9        | not recorded   | not recorded           |
 | 462665872      | 3.1.9        | `BpJUlA27uaWD` | `a51dcbb90bd9cef6-FRA` |
 | 462665927      | 3.1.9        | `X_-9PYimH0Lu` | `a51dcc016e12d26d-FRA` |
@@ -345,6 +356,8 @@ zid: K1xxEXBC_UJm
 ```
 
 No `Retry-After` header, and no other header that says how long to wait.
+
+Not checked again on 2026-12-03.
 
 - **Refused at once:** each answer came within 40 ms of the client sending its loads, so the call was refused, not timed out.
 - **Not 429:** the answer comes with HTTP 200 and no `Retry-After`, so a client sees an invalid request, not a rate limit.
